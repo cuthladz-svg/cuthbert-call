@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CUTHBERT CALL</title>
+
+<style>
+* { box-sizing: border-box; }
+
+body {
+    margin: 0;
+    background: #07111f;
+    color: #d8efff;
+    font-family: Arial, sans-serif;
+    text-align: center;
+    padding: 20px;
+}
+
+h1 {
+    color: #43d5ff;
+    letter-spacing: 4px;
+}
+
+.panel {
+    max-width: 480px;
+    margin: 18px auto;
+    padding: 22px;
+    background: #10243a;
+    border: 1px solid #2689ae;
+    border-radius: 18px;
+}
+
+button, input {
+    font: inherit;
+    padding: 13px;
+    border-radius: 9px;
+    border: 1px solid #39cfff;
+    margin: 6px 0;
+    color: white;
+}
+
+input {
+    background: #081725;
+    width: 100%;
+}
+
+button {
+    background: #12506a;
+    cursor: pointer;
+}
+
+button:disabled {
+    opacity: .45;
+    cursor: default;
+}
+
+.call {
+    background: #087c50;
+    border-color: #48ffaa;
+}
+
+.end {
+    background: #992c3b;
+    border-color: #ff697b;
+}
+
+#myId {
+    word-break: break-all;
+    color: #55ffb0;
+    font-size: 20px;
+}
+
+#status {
+    color: #ffd36a;
+}
+
+.circle {
+    width: 90px;
+    height: 90px;
+    margin: 15px auto;
+    border: 3px solid #39cfff;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-size: 38px;
+    background: #12364d;
+}
+
+[hidden] {
+    display: none !important;
+}
+</style>
+</head>
+
+<body>
+
+<h1>CUTHBERT CALL</h1>
+<p>INTERNET VOICE TERMINAL</p>
+
+<div class="panel">
+    <h2>Your Calling ID</h2>
+
+    <p id="myId">OFFLINE</p>
+
+    <button id="online" onclick="goOnline()">
+        GO ONLINE
+    </button>
+
+    <button onclick="copyId()">
+        COPY ID
+    </button>
+</div>
+
+<div class="panel">
+    <div class="circle">☎</div>
+
+    <h2>Voice Call</h2>
+
+    <input id="target"
+        placeholder="Enter your friend's calling ID">
+
+    <button class="call" id="callButton"
+        onclick="makeCall()" disabled>
+        START CALL
+    </button>
+
+    <button class="end" id="endButton"
+        onclick="endCall()" disabled>
+        END CALL
+    </button>
+
+    <p id="status">SYSTEM OFFLINE</p>
+</div>
+
+<div class="panel" id="incoming" hidden>
+    <h2>Incoming Call</h2>
+
+    <p id="caller"></p>
+
+    <button class="call" onclick="answerCall()">
+        ANSWER
+    </button>
+
+    <button class="end" onclick="declineCall()">
+        DECLINE
+    </button>
+</div>
+
+<audio id="remoteAudio" autoplay controls></audio>
+
+<script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js"></script>
+
+<script>
+let peer = null;
+let microphone = null;
+let currentCall = null;
+let pendingCall = null;
+let myId = "";
+
+const statusBox = document.getElementById("status");
+const idBox = document.getElementById("myId");
+const audio = document.getElementById("remoteAudio");
+const onlineButton = document.getElementById("online");
+const callButton = document.getElementById("callButton");
+const endButton = document.getElementById("endButton");
+
+async function goOnline() {
+    if (peer) return;
+
+    onlineButton.disabled = true;
+
+    try {
+        if (!navigator.mediaDevices ||
+            !navigator.mediaDevices.getUserMedia) {
+            throw new Error(
+                "Microphone needs a supported HTTPS page."
+            );
+        }
+
+        if (!window.Peer) {
+            throw new Error("Check your internet connection.");
+        }
+
+        statusBox.textContent = "Requesting microphone...";
+
+        microphone =
+            await navigator.mediaDevices.getUserMedia({
+                audio: true,
+                video: false
+            });
+
+        statusBox.textContent = "Connecting...";
+
+        peer = new Peer();
+
+        peer.on("open", function(id) {
+            myId = id;
+            idBox.textContent = id;
+            statusBox.textContent = "ONLINE";
+            callButton.disabled = false;
+        });
+
+        peer.on("call", function(call) {
+            if (currentCall || pendingCall) {
+                call.close();
+                return;
+            }
+
+            pendingCall = call;
+
+            document.getElementById("caller")
+                .textContent = "Caller ID: " + call.peer;
+
+            document.getElementById("incoming").hidden = false;
+            statusBox.textContent = "INCOMING CALL";
+
+            call.on("close", function() {
+                if (pendingCall === call) {
+                    pendingCall = null;
+                    document.getElementById("incoming").hidden = true;
+                    statusBox.textContent = "Call ended";
+                }
+            });
+
+            call.on("error", function() {
+                if (pendingCall === call) {
+                    pendingCall = null;
+                    document.getElementById("incoming").hidden = true;
+                    statusBox.textContent = "Call failed";
+                }
+            });
+        });
+
+        peer.on("disconnected", function() {
+            callButton.disabled = true;
+            statusBox.textContent =
+                "Connection lost. Reload to reconnect.";
+        });
+
+        peer.on("error", function(error) {
+            statusBox.textContent = "Error: " + error.type;
+
+            if (!myId) {
+                resetConnection();
+            }
+        });
+
+    } catch (error) {
+        resetConnection();
+        statusBox.textContent = error.message;
+    }
+}
+
+function attachCall(call) {
+    currentCall = call;
+
+    callButton.disabled = true;
+    endButton.disabled = false;
+
+    call.on("stream", function(remoteStream) {
+        if (currentCall !== call) return;
+
+        audio.srcObject = remoteStream;
+
+        audio.play().catch(function() {
+            statusBox.textContent =
+                "Connected. Press play on the audio control.";
+        });
+
+        statusBox.textContent = "CALL CONNECTED";
+    });
+
+    call.on("close", function() {
+        if (currentCall === call) finishCall();
+    });
+
+    call.on("error", function(error) {
+        if (currentCall !== call) return;
+
+        finishCall();
+        statusBox.textContent = "Call error: " + error.message;
+    });
+}
+
+function makeCall() {
+    const target = document.getElementById("target")
+        .value.trim();
+
+    if (!peer || !peer.open || !microphone) return;
+
+    if (!target || target === myId) {
+        statusBox.textContent = "Enter another person's ID.";
+        return;
+    }
+
+    if (currentCall || pendingCall) return;
+
+    try {
+        const call = peer.call(target, microphone);
+
+        if (!call) throw new Error("Could not start call.");
+
+        attachCall(call);
+        statusBox.textContent = "CALLING...";
+
+    } catch (error) {
+        statusBox.textContent = error.message;
+    }
+}
+
+function answerCall() {
+    if (!pendingCall || !microphone) return;
+
+    const call = pendingCall;
+    pendingCall = null;
+
+    document.getElementById("incoming").hidden = true;
+
+    attachCall(call);
+    call.answer(microphone);
+
+    statusBox.textContent = "CONNECTING CALL...";
+}
+
+function declineCall() {
+    if (pendingCall) {
+        pendingCall.close();
+        pendingCall = null;
+    }
+
+    document.getElementById("incoming").hidden = true;
+    statusBox.textContent = "Call declined";
+}
+
+function finishCall() {
+    currentCall = null;
+    audio.srcObject = null;
+
+    endButton.disabled = true;
+    callButton.disabled = !peer || !peer.open;
+
+    statusBox.textContent = "CALL ENDED";
+}
+
+function endCall() {
+    const call = currentCall;
+    finishCall();
+
+    if (call) call.close();
+}
+
+async function copyId() {
+    if (!myId) {
+        statusBox.textContent = "Go online first.";
+        return;
+    }
+
+    try {
+        await navigator.clipboard.writeText(myId);
+        statusBox.textContent = "Calling ID copied.";
+    } catch {
+        statusBox.textContent =
+            "Select and copy the ID shown above.";
+    }
+}
+
+function resetConnection() {
+    if (peer) peer.destroy();
+
+    if (microphone) {
+        microphone.getTracks().forEach(t => t.stop());
+    }
+
+    peer = null;
+    microphone = null;
+    myId = "";
+
+    idBox.textContent = "OFFLINE";
+    onlineButton.disabled = false;
+    callButton.disabled = true;
+}
+
+window.addEventListener("beforeunload", function() {
+    if (peer) peer.destroy();
+
+    if (microphone) {
+        microphone.getTracks().forEach(t => t.stop());
+    }
+});
+</script>
+
+</body>
+</html>
